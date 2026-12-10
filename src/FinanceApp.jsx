@@ -576,6 +576,21 @@ function CustomerPicker({ customers, dayAppts, staff, value, onChange, onPickApp
   );
 }
 
+/** 單選的點選按鈕（分店、服務員工、付款方式），樣式跟分類按鈕一樣 */
+function ChoiceChips({ options, value, onChange }) {
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      {options.map((o) => (
+        <button key={o.value || "__none__"} type="button" aria-pressed={value === o.value}
+          className={"pricechip catchip" + (value === o.value ? " pricechip-on" : "")}
+          onClick={() => onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function TxForm({ onAdd, staff, materials, defaultStoreId, incomeCats, priceChips, staffPlans, coupons, allTx, customers, appointments, onCreateCustomer }) {
   const [type, setType] = useState("income");
   const [date, setDate] = useState(todayStr());
@@ -673,6 +688,11 @@ function TxForm({ onAdd, staff, materials, defaultStoreId, incomeCats, priceChip
       background: PAPER_RAISED, border: "1px solid " + PAPER_LINE, borderRadius: 10,
       padding: 18, display: "flex", flexDirection: "column", gap: 12,
     }}>
+      <label className="field-label">
+        日期
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="ledger-input" required />
+      </label>
+
       <div style={{ display: "flex", gap: 8 }}>
         <button type="button" onClick={() => setType("income")} className={"toggle-pill" + (type === "income" ? " toggle-pill-on-income" : "")}>
           <TrendingUp size={14} /> 收入
@@ -690,24 +710,24 @@ function TxForm({ onAdd, staff, materials, defaultStoreId, incomeCats, priceChip
         </div>
       )}
 
-      <label className="field-label">
+      <div className="field-label">
         分店
-        <select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="ledger-input">
-          {STORES.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
-        </select>
-      </label>
+        <ChoiceChips value={storeId} onChange={setStoreId}
+          options={STORES.map((st) => ({ value: st.id, label: st.name }))} />
+      </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <label className="field-label">
-          日期
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="ledger-input" required />
-        </label>
-        <label className="field-label">
-          付款方式
-          <select value={payment} onChange={(e) => setPayment(e.target.value)} className="ledger-input">
-            {PAYMENT_METHODS.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
-        </label>
+      {type === "income" && staff.length > 0 && (
+        <div className="field-label">
+          服務員工（選填，用於計算抽成）
+          <ChoiceChips value={staffId} onChange={setStaffId}
+            options={[{ value: "", label: "不指定" }, ...staff.map((s) => ({ value: s.id, label: s.name }))]} />
+        </div>
+      )}
+
+      <div className="field-label">
+        付款方式
+        <ChoiceChips value={payment} onChange={setPayment}
+          options={PAYMENT_METHODS.map((p) => ({ value: p, label: p }))} />
       </div>
 
       <div className="field-label">
@@ -739,16 +759,6 @@ function TxForm({ onAdd, staff, materials, defaultStoreId, incomeCats, priceChip
           {couponPick && couponPlan && !couponPlan.ok && <div style={{ color: WINE, fontSize: 13 }}>{couponPlan.reason}</div>}
           {couponMsg && <div style={{ color: BRASS, fontSize: 13 }}>{couponMsg}</div>}
         </div>
-      )}
-
-      {type === "income" && staff.length > 0 && (
-        <label className="field-label">
-          服務員工（選填，用於計算抽成）
-          <select value={staffId} onChange={(e) => setStaffId(e.target.value)} className="ledger-input">
-            <option value="">— 不指定 —</option>
-            {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        </label>
       )}
 
       <label className="field-label">
