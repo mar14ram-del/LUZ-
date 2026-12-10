@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -192,15 +192,15 @@ function last6Months(mk) {
 
 /**
  * 建立記帳表單的一列預設資料：選了某個分類之後，
- * 自動代入該分類價目裡最便宜的分級（同一顆邏輯用在
- * 表單一開始建立、收入/支出切換、以及手動改分類時）。
+ * 自動代入該分類價目裡的「第一個」分級（老闆 2026-12-10 指定：照價目表順序，不是最便宜）。
+ * 選了有固定方案的設計師則代入他的方案價。
  * 分級是不是「起價」不影響這裡的自動選擇，起價只是顯示上多一個「起」字。
  */
 function defaultRowFor(category, priceChips, plan) {
   const entry = (priceChips || {})[category];
   const fixed = plan && plan[category];
   const lowest = fixed ? { id: fixed.chipId, price: fixed.price } : entry && entry.chips.length
-    ? entry.chips.slice().sort((a, b) => a.price - b.price)[0]
+    ? entry.chips[0]
     : null;
   return {
     id: uid(), category, materialId: "", qty: 1,
@@ -287,6 +287,94 @@ function ConfirmDelete({ onConfirm }) {
   );
 }
 
+/**
+ * 分類按鈕：點一下＝加入／取消；有多個價格時長按約半秒，下方跳出價格選單，
+ * 手指不放滑到想要的價格再放開就選好（電腦用滑鼠按住拖曳也可以）。
+ */
+const LONG_PRESS_MS = 450;
+function CategoryChip({ label, on, tiers, currentChipId, onTap, onPick }) {
+  const [open, setOpen] = useState(false);
+  const [hl, setHl] = useState(-1);
+  const [alignRight, setAlignRight] = useState(false);
+  const timer = useRef(null);
+  const longed = useRef(false);
+  const openRef = useRef(false);
+  const popRef = useRef(null);
+  const btnRef = useRef(null);
+  const canLong = !!(tiers && tiers.length > 1);
+
+  // 選單打開時，手指滑動不能讓頁面捲動（否則瀏覽器會把這次按壓取消掉）
+  useEffect(() => {
+    const el = btnRef.current;
+    if (!el) return undefined;
+    const block = (e) => { if (openRef.current) e.preventDefault(); };
+    el.addEventListener("touchmove", block, { passive: false });
+    return () => el.removeEventListener("touchmove", block);
+  }, []);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  function close() { openRef.current = false; setOpen(false); setHl(-1); }
+
+  function down(e) {
+    longed.current = false;
+    if (!canLong) return;
+    const target = e.currentTarget;
+    const pid = e.pointerId;
+    timer.current = setTimeout(() => {
+      longed.current = true;
+      openRef.current = true;
+      try { target.setPointerCapture(pid); } catch (err) { /* 舊瀏覽器沒有也沒關係 */ }
+      const r = target.getBoundingClientRect();
+      setAlignRight(r.left > window.innerWidth / 2);
+      const i = tiers.findIndex((t) => t.id === currentChipId);
+      setHl(i >= 0 ? i : 0);
+      setOpen(true);
+      try { if (navigator.vibrate) navigator.vibrate(15); } catch (err) { /* 不支援震動 */ }
+    }, LONG_PRESS_MS);
+  }
+  function move(e) {
+    if (!openRef.current || !popRef.current) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const opt = el && el.closest ? el.closest("[data-tier]") : null;
+    setHl(opt && popRef.current.contains(opt) ? Number(opt.dataset.tier) : -1);
+  }
+  function up() {
+    clearTimeout(timer.current);
+    if (openRef.current) {
+      if (hl >= 0) onPick(tiers[hl]);
+      close();
+    }
+  }
+  function cancel() { clearTimeout(timer.current); if (openRef.current) close(); }
+  function click() {
+    if (longed.current) { longed.current = false; return; }   // 剛長按完，不要再算一次點擊
+    onTap();
+  }
+
+  return (
+    <span style={{ position: "relative", display: "inline-block" }}>
+      <button ref={btnRef} type="button"
+        className={"pricechip catchip" + (on ? " pricechip-on" : "")}
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
+        onContextMenu={(e) => { if (canLong) e.preventDefault(); }}
+        onClick={click}>
+        {on ? "✓ " : ""}{label}
+        {canLong && <span style={{ display: "block", fontSize: 11, fontWeight: 400, color: MUTED, marginTop: 2 }}>長按選</span>}
+      </button>
+      {open && (
+        <div ref={popRef} className="tier-pop" style={alignRight ? { right: 0 } : { left: 0 }}>
+          {tiers.map((t, i) => (
+            <div key={t.id} data-tier={i} className={"tier-opt" + (i === hl ? " tier-opt-on" : "")}>
+              <span>{t.label}</span>
+              <span>{fmtMoney(t.price)}{t.from ? " 起" : ""}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
 function CategoryLineEditor({ rows, categories, type, materials, priceChips, plan, planOwner, onChange }) {
   function updateRow(id, patch) {
     onChange(rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -323,19 +411,28 @@ function CategoryLineEditor({ rows, categories, type, materials, priceChips, pla
       amount: String(Math.max(0, cur + (on ? -addon.price : addon.price))),
     });
   }
+  /** 長按選了某個價格：還沒選這個分類就用這個價格加入；已選過就換成這個價格 */
+  function pickFromPress(category, chip) {
+    const row = rows.find((r) => r.category === category);
+    if (row) { pickChip(row, chip); return; }
+    const base = defaultRowFor(category, priceChips, plan);
+    onChange([...rows, { ...base, chipId: chip.id, amount: String(chip.price), addonIds: [] }]);
+  }
   const activeCats = new Set(rows.map((r) => r.category));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      {/* 分類：可複選，點一下加入 / 再點移除 */}
+      {/* 分類：可複選，點一下加入 / 再點移除；有多個價格的可長按滑選 */}
       <div style={{ display: "flex", gap: 11, flexWrap: "wrap" }}>
-        {categories.map((c) => (
-          <button key={c} type="button"
-            className={"pricechip catchip" + (activeCats.has(c) ? " pricechip-on" : "")}
-            onClick={() => toggleCategory(c)}>
-            {activeCats.has(c) ? "✓ " : ""}{c}
-          </button>
-        ))}
+        {categories.map((c) => {
+          const entry = type === "income" ? (priceChips || {})[c] : null;
+          const row = rows.find((r) => r.category === c);
+          return (
+            <CategoryChip key={c} label={c} on={activeCats.has(c)}
+              tiers={entry ? entry.chips : null} currentChipId={row ? row.chipId : ""}
+              onTap={() => toggleCategory(c)} onPick={(chip) => pickFromPress(c, chip)} />
+          );
+        })}
       </div>
 
       {rows.length === 0 && (
@@ -2196,7 +2293,14 @@ export default function FinanceApp() {
         .pricechip:hover { border-color: ${BRASS}; color: ${INK}; }
         .pricechip-on { background: ${BRASS_LIGHT}; border-color: ${BRASS}; color: ${BRASS}; font-weight: 600; }
         .pricechip-add { border-style: dashed; }
-        .catchip { font-size: 18px; padding: 15px 22px; border-radius: 10px; }
+        .catchip { font-size: 18px; padding: 15px 22px; border-radius: 10px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+        .tier-pop {
+          position: absolute; top: calc(100% + 6px); z-index: 50; min-width: 180px;
+          background: ${PAPER_RAISED}; border: 1px solid ${BRASS}; border-radius: 10px; padding: 4px;
+          box-shadow: 0 8px 22px rgba(38, 33, 28, 0.22); -webkit-user-select: none; user-select: none;
+        }
+        .tier-opt { display: flex; justify-content: space-between; gap: 18px; font-size: 16px; padding: 11px 12px; border-radius: 7px; color: ${INK}; font-family: 'IBM Plex Sans', sans-serif; }
+        .tier-opt-on { background: ${BRASS}; color: #fff; font-weight: 600; }
         .toggle-pill {
           flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
           font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; font-weight: 500; padding: 8px 0;
