@@ -997,7 +997,7 @@ function GroupRow({ g, staff, customerMap, onDelete, onEdit, editCtx }) {
 }
 
 /** 記帳頁上方：每位設計師某一天的業績、本月累計與預估抽成 */
-function DailyPerformance({ transactions, staff, materials, day, onDay: setDay, focusStaffId, onFocusStaff, onCollapse }) {
+function DailyPerformance({ transactions, staff, materials, day, onDay: setDay, focusStaffId, onFocusStaff }) {
   const designers = staff.filter((s) => staffCategory(s) === "designer");
   const mk = monthKey(day);
 
@@ -1032,9 +1032,6 @@ function DailyPerformance({ transactions, staff, materials, day, onDay: setDay, 
         <span style={{ fontSize: 12, color: MUTED }}>（{weekday}）</span>
         <button className="ledger-icon-btn" onClick={() => shiftDay(1)} aria-label="後一天"><ChevronRight size={15} /></button>
         <button className={"chip" + (day === todayStr() ? " chip-on" : "")} onClick={() => setDay(todayStr())}>今天</button>
-        {onCollapse && (
-          <button className="chip" onClick={onCollapse} title="把業績和記帳清單收到右邊，記帳表單會變寬">收起右側 ›</button>
-        )}
       </div>
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, color: INK, minWidth: 460 }}>
@@ -1152,19 +1149,22 @@ function LedgerView({ transactions, allTransactions, staff, materials, defaultSt
   const emptyMsg = filterStaff ? "這位設計師在這段期間沒有記帳。" : filterDay ? "這天還沒有記帳。" : "這個月還沒有記錄，開始記第一筆吧。";
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: collapsed ? "minmax(0, 1fr) 44px" : "340px 1fr", gap: 20 }} className="responsive-grid">
+    <div style={{ display: "grid", gridTemplateColumns: collapsed ? "minmax(0, 1fr)" : "340px 1fr", gap: 20 }} className="responsive-grid">
       <TxForm onAdd={onAdd} staff={staff} materials={materials} defaultStoreId={defaultStoreId} incomeCats={incomeCats} priceChips={priceChips} staffPlans={staffPlans}
         coupons={coupons} allTx={allTransactions}
         customers={customers} appointments={appointments} onCreateCustomer={onCreateCustomer} />
 
-      {collapsed ? (
-        <button type="button" className="ledger-rail" onClick={() => setCollapsed(false)} title="展開每日業績與記帳清單">
-          ‹ 展開業績與記帳清單
-        </button>
-      ) : (
+      {/* 固定在畫面右邊中間的標籤：手機上右側排在表單下面，放這裡才不用滑到底找 */}
+      <button type="button" className={"ledger-tab" + (collapsed ? " ledger-tab-big" : "")}
+        onClick={() => setCollapsed(!collapsed)}
+        aria-label={collapsed ? "展開每日業績與記帳清單" : "收起每日業績與記帳清單"}>
+        {collapsed ? "‹ 業績與清單" : "收起 ›"}
+      </button>
+
+      {collapsed ? null : (
       <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
         <DailyPerformance transactions={transactions} staff={staff} materials={materials} day={day} onDay={setDay}
-          focusStaffId={filterStaff} onFocusStaff={focusStaff} onCollapse={() => setCollapsed(true)} />
+          focusStaffId={filterStaff} onFocusStaff={focusStaff} />
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <select value={filterMonth} aria-label="月份"
@@ -2225,15 +2225,17 @@ export default function FinanceApp() {
         }
         .nav-tab-on { color: ${INK}; border-bottom-color: ${BRASS}; }
         select.ledger-input { appearance: none; }
-        .ledger-rail {
-          writing-mode: vertical-rl; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; color: ${MUTED};
-          background: ${PAPER_RAISED}; border: 1px solid ${PAPER_LINE}; border-radius: 10px; cursor: pointer;
-          padding: 14px 0; align-self: start; min-height: 260px; letter-spacing: 2px;
+        .ledger-tab {
+          position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 900;
+          writing-mode: vertical-rl; font-family: 'IBM Plex Sans', sans-serif; font-weight: 600;
+          background: ${BRASS}; color: #fff; border: none; border-radius: 10px 0 0 10px; cursor: pointer;
+          width: 26px; height: 78px; font-size: 12px; padding: 0;
+          box-shadow: -2px 2px 8px rgba(38, 33, 28, 0.18);
         }
-        .ledger-rail:hover { border-color: ${BRASS}; color: ${INK}; }
+        .ledger-tab:hover { background: ${BRASS_DARK}; }
+        .ledger-tab-big { width: 40px; height: 160px; font-size: 15px; letter-spacing: 3px; }
         @media (max-width: 760px) {
           .responsive-grid { grid-template-columns: 1fr !important; }
-          .ledger-rail { writing-mode: horizontal-tb; min-height: 0; padding: 12px; letter-spacing: 0; }
         }
       `}</style>
 
