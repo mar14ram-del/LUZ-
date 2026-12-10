@@ -997,8 +997,7 @@ function GroupRow({ g, staff, customerMap, onDelete, onEdit, editCtx }) {
 }
 
 /** 記帳頁上方：每位設計師某一天的業績、本月累計與預估抽成 */
-function DailyPerformance({ transactions, staff, materials, focus, onFocus }) {
-  const [day, setDay] = useState(todayStr());
+function DailyPerformance({ transactions, staff, materials, day, onDay: setDay, focusStaffId, onFocusStaff, onCollapse }) {
   const designers = staff.filter((s) => staffCategory(s) === "designer");
   const mk = monthKey(day);
 
@@ -1033,6 +1032,9 @@ function DailyPerformance({ transactions, staff, materials, focus, onFocus }) {
         <span style={{ fontSize: 12, color: MUTED }}>（{weekday}）</span>
         <button className="ledger-icon-btn" onClick={() => shiftDay(1)} aria-label="後一天"><ChevronRight size={15} /></button>
         <button className={"chip" + (day === todayStr() ? " chip-on" : "")} onClick={() => setDay(todayStr())}>今天</button>
+        {onCollapse && (
+          <button className="chip" onClick={onCollapse} title="把業績和記帳清單收到右邊，記帳表單會變寬">收起右側 ›</button>
+        )}
       </div>
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, color: INK, minWidth: 460 }}>
@@ -1048,12 +1050,12 @@ function DailyPerformance({ transactions, staff, materials, focus, onFocus }) {
           </thead>
           <tbody>
             {rows.map((r) => {
-              const on = focus && focus.staffId === r.s.id && focus.date === day;
+              const on = focusStaffId === r.s.id;
               return (
                 <tr key={r.s.id} style={{ borderTop: "1px solid " + PAPER_LINE, background: on ? BRASS_LIGHT : "transparent" }}>
                   <td style={{ padding: "6px 0" }}>
                     <button className="chip" style={on ? { background: INK, color: PAPER_RAISED, borderColor: INK } : undefined}
-                      title="只看他這天的記帳" onClick={() => onFocus(on ? null : { staffId: r.s.id, date: day })}>
+                      title="只看他這天的記帳" onClick={() => onFocusStaff(on ? "" : r.s.id)}>
                       {r.s.name}
                     </button>
                   </td>
@@ -1086,25 +1088,45 @@ function DailyPerformance({ transactions, staff, materials, focus, onFocus }) {
 function LedgerView({ transactions, allTransactions, staff, materials, defaultStoreId, incomeCats, priceChips, staffPlans, coupons, customers, appointments, onCreateCustomer, onAdd, onDelete, onUpdate }) {
   const customerMap = useMemo(() => new Map((customers || []).map((c) => [c.id, c])), [customers]);
   const [filterType, setFilterType] = useState("all");
+  // 每日業績的日期與清單的日期連動：day 是兩邊共用的那一天；
+  // filterDay = day 表示清單只看那天，"" 表示清單看整個月（filterMonth）
+  const [day, setDayRaw] = useState(todayStr());
+  const [filterDay, setFilterDay] = useState(todayStr());
   const [filterMonth, setFilterMonth] = useState(monthKey(todayStr()));
-  // 在每日業績點了某位設計師：清單只顯示他那一天的記帳
-  const [focus, setFocus] = useState(null);
-  const focusStaff = focus ? staff.find((s) => s.id === focus.staffId) : null;
+  const [filterStaff, setFilterStaff] = useState("");
+  const designers = staff.filter((s) => staffCategory(s) === "designer");
 
-  function changeFocus(next) {
-    setFocus(next);
-    if (next) setFilterMonth(monthKey(next.date));
+  function setDay(d) {
+    setDayRaw(d);
+    setFilterDay(d);
+    setFilterMonth(monthKey(d));
+  }
+  // 在每日業績點設計師名字＝清單切到他、看這一天
+  function focusStaff(id) {
+    setFilterStaff(id);
+    if (id) { setFilterDay(day); setFilterMonth(monthKey(day)); }
+  }
+
+  // 收起右側：記在這台裝置（櫃台那台收起來，下次打開還是收起）
+  const [collapsed, setCollapsedRaw] = useState(() => {
+    try { return localStorage.getItem("luz:ledgerRightCollapsed") === "1"; } catch (e) { return false; }
+  });
+  function setCollapsed(v) {
+    setCollapsedRaw(v);
+    try { localStorage.setItem("luz:ledgerRightCollapsed", v ? "1" : "0"); } catch (e) { /* 無痕模式存不了，不影響使用 */ }
   }
 
   const filtered = useMemo(() => {
     return transactions
       .filter((t) => (filterType === "all" ? true : t.type === filterType))
-      .filter((t) => monthKey(t.date) === filterMonth)
-      .filter((t) => !focus || (t.date === focus.date && t.staffId === focus.staffId))
+      .filter((t) => (filterDay ? t.date === filterDay : monthKey(t.date) === filterMonth))
+      .filter((t) => !filterStaff || t.staffId === filterStaff)
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  }, [transactions, filterType, filterMonth, focus]);
+  }, [transactions, filterType, filterDay, filterMonth, filterStaff]);
 
   const grouped = useMemo(() => groupTx(filtered), [filtered]);
+  const incomeSum = filtered.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
+  const expenseSum = filtered.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
 
   const availableMonths = useMemo(() => {
     const set = new Set(transactions.map((t) => monthKey(t.date)));
@@ -1112,38 +1134,69 @@ function LedgerView({ transactions, allTransactions, staff, materials, defaultSt
     return Array.from(set).sort().reverse();
   }, [transactions]);
 
+  // 這個月有記帳的日子（加上正在看的那天），新的在上面
+  const dayOptions = useMemo(() => {
+    const count = new Map();
+    transactions.forEach((t) => {
+      if (monthKey(t.date) !== filterMonth) return;
+      if (!count.has(t.date)) count.set(t.date, new Set());
+      count.get(t.date).add(t.groupId || t.id);
+    });
+    if (monthKey(day) === filterMonth && !count.has(day)) count.set(day, new Set());
+    return Array.from(count.keys()).sort().reverse().map((d) => {
+      const wd = ["日", "一", "二", "三", "四", "五", "六"][new Date(d + "T00:00:00").getDay()];
+      return { value: d, label: d.slice(5).replace("-", "/") + "（" + wd + "）" + count.get(d).size + " 筆" };
+    });
+  }, [transactions, filterMonth, day]);
+
+  const emptyMsg = filterStaff ? "這位設計師在這段期間沒有記帳。" : filterDay ? "這天還沒有記帳。" : "這個月還沒有記錄，開始記第一筆吧。";
+
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "340px 1fr", gap: 20 }} className="responsive-grid">
+    <div style={{ display: "grid", gridTemplateColumns: collapsed ? "minmax(0, 1fr) 44px" : "340px 1fr", gap: 20 }} className="responsive-grid">
       <TxForm onAdd={onAdd} staff={staff} materials={materials} defaultStoreId={defaultStoreId} incomeCats={incomeCats} priceChips={priceChips} staffPlans={staffPlans}
         coupons={coupons} allTx={allTransactions}
         customers={customers} appointments={appointments} onCreateCustomer={onCreateCustomer} />
 
+      {collapsed ? (
+        <button type="button" className="ledger-rail" onClick={() => setCollapsed(false)} title="展開每日業績與記帳清單">
+          ‹ 展開業績與記帳清單
+        </button>
+      ) : (
       <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-        <DailyPerformance transactions={transactions} staff={staff} materials={materials} focus={focus} onFocus={changeFocus} />
-
-        {focusStaff && (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, background: BRASS_LIGHT, color: BRASS, padding: "7px 12px", borderRadius: 8 }}>
-            只顯示 {focusStaff.name} {focus.date.slice(5).replace("-", "/")} 的記帳
-            <div style={{ flex: 1 }} />
-            <button className="chip" onClick={() => setFocus(null)}>顯示全部</button>
-          </div>
-        )}
+        <DailyPerformance transactions={transactions} staff={staff} materials={materials} day={day} onDay={setDay}
+          focusStaffId={filterStaff} onFocusStaff={focusStaff} onCollapse={() => setCollapsed(true)} />
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <select value={filterMonth} onChange={(e) => { setFilterMonth(e.target.value); setFocus(null); }} className="ledger-input" style={{ width: 130 }}>
+          <select value={filterMonth} aria-label="月份"
+            onChange={(e) => { setFilterMonth(e.target.value); setFilterDay(""); }} className="ledger-input" style={{ width: 130 }}>
             {availableMonths.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+          </select>
+          <select value={filterDay} aria-label="日期"
+            onChange={(e) => { if (e.target.value) setDay(e.target.value); else setFilterDay(""); }} className="ledger-input" style={{ width: 150 }}>
+            <option value="">整個月</option>
+            {dayOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <select value={filterStaff} aria-label="設計師"
+            onChange={(e) => setFilterStaff(e.target.value)} className="ledger-input" style={{ width: 130 }}>
+            <option value="">全部設計師</option>
+            {designers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
           <div style={{ display: "flex", gap: 6 }}>
             {[["all", "全部"], ["income", "收入"], ["expense", "支出"]].map(([v, l]) => (
               <button key={v} onClick={() => setFilterType(v)} className={"chip" + (filterType === v ? " chip-on" : "")}>{l}</button>
             ))}
           </div>
-          <div style={{ marginLeft: "auto", fontSize: 12, color: MUTED, fontFamily: "'IBM Plex Mono', monospace" }}>共 {grouped.length} 筆</div>
+        </div>
+
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 13, color: MUTED, fontFamily: "'IBM Plex Mono', monospace" }}>
+          <span>共 {grouped.length} 筆</span>
+          {incomeSum > 0 && <span style={{ color: SAGE }}>收入 {fmtMoney(incomeSum)}</span>}
+          {expenseSum > 0 && <span style={{ color: WINE }}>支出 {fmtMoney(expenseSum)}</span>}
         </div>
 
         <div style={{ background: PAPER_RAISED, border: "1px solid " + PAPER_LINE, borderRadius: 10, overflow: "hidden" }}>
           {grouped.length === 0 ? (
-            <div style={{ padding: 32, textAlign: "center", color: MUTED, fontSize: 13 }}>這個月還沒有記錄，開始記第一筆吧。</div>
+            <div style={{ padding: 32, textAlign: "center", color: MUTED, fontSize: 13 }}>{emptyMsg}</div>
           ) : (
             grouped.map((g) => (
               <GroupRow key={g.groupId} g={g} staff={staff} customerMap={customerMap} onDelete={onDelete} onEdit={onUpdate}
@@ -1152,6 +1205,7 @@ function LedgerView({ transactions, allTransactions, staff, materials, defaultSt
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }
@@ -2171,8 +2225,15 @@ export default function FinanceApp() {
         }
         .nav-tab-on { color: ${INK}; border-bottom-color: ${BRASS}; }
         select.ledger-input { appearance: none; }
+        .ledger-rail {
+          writing-mode: vertical-rl; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; color: ${MUTED};
+          background: ${PAPER_RAISED}; border: 1px solid ${PAPER_LINE}; border-radius: 10px; cursor: pointer;
+          padding: 14px 0; align-self: start; min-height: 260px; letter-spacing: 2px;
+        }
+        .ledger-rail:hover { border-color: ${BRASS}; color: ${INK}; }
         @media (max-width: 760px) {
           .responsive-grid { grid-template-columns: 1fr !important; }
+          .ledger-rail { writing-mode: horizontal-tb; min-height: 0; padding: 12px; letter-spacing: 0; }
         }
       `}</style>
 

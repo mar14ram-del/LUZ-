@@ -210,3 +210,5 @@
 - 2026-11-25：**客人按「用 LINE 登入」後看到 LINE 的 400 Bad Request**（「This version of the LIFF SDK is no longer available… Update to LIFF SDK v2.31.1 or later」）。原因：`@line/liff` 鎖在 2.31.0，被 LINE 停用。已升到 2.32.0；`scripts/preflight.mjs` 會擋低於 2.31.1 的版本，測試 `tests/liff-version.test.js`。優惠券＋LINE 連動（11/24）前面的流程都卡在這一步，所以「尚未驗證」那幾項現在才能開始實走。
 
 - 2026-12-10：記帳表單（`FinanceApp.jsx` 的 `TxForm`）改排版：日期移到最上面（收入／支出上方）；順序變成 日期 → 收入／支出 → 客人 → 分店 → 服務員工 → 付款方式 → 分類與金額 → 備註。分店、服務員工、付款方式從下拉選單改成點選按鈕（新元件 `ChoiceChips`，沿用分類按鈕的 `pricechip catchip` 樣式）。修改既有帳的表單（`GroupEditForm`）沒動。
+
+- 2026-12-10：記帳頁右側（`LedgerView`）：清單多「日期」（預設今天，可選整個月）與「設計師」下拉，清單下方顯示筆數與收入／支出合計。「每日業績」的日期和清單日期連動（共用 `day`）；點業績表的設計師名字＝切換設計師下拉。右側可「收起右側 ›」收成一條直欄，記帳表單變寬；收合狀態存在各裝置的 localStorage（`luz:ledgerRightCollapsed`）。尚未驗證：手機寬度下的收合條外觀。
